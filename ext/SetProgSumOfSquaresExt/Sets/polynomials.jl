@@ -55,7 +55,7 @@ function scaling_function(set::Union{PolySet,ConvexPolySet})
     @assert dimension(set) == 2
     # We convert the GramMatrix to a polynomial to avoid having to do the
     # conversion for every substitution.
-    p = _monomial_polynomial(set.p)
+    p = MP.polynomial(set.p)
     vars = MP.variables(p)
     @assert length(vars) == 2
     vx, vy = vars

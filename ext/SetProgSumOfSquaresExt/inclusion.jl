@@ -20,16 +20,14 @@ function JuMP.build_constraint(
     end
     @assert iszero(margin)
     @assert S_procedure_scaling === nothing || isone(S_procedure_scaling)
-    # The Gram bases of `subset` and `supset` may be from different families
-    q = _monomial_polynomial(subset.p)
-    p = _monomial_polynomial(supset.p)
+    q, p = _promote_basis(subset.p, supset.p)
     JuMP.build_constraint(_error, q - p, SOSCone())
 end
 
 # S-procedure: Q ⊆ P <=> q - p is SOS
 function s_procedure(model, subset, supset; S_procedure_scaling = nothing)
-    q = _monomial_polynomial(subset.p)
-    p = _monomial_polynomial(supset.p)
+    q = subset.p
+    p = supset.p
     if S_procedure_scaling === nothing
         S_procedure_scaling = @variable(model)
         # We want to avoid creating a non-convex problem. If one of `p` and `q`
@@ -104,7 +102,7 @@ function _homogeneous_polynomial_power(poly, degree::Int, p)
     return _integer_polynomial_power(poly, Val(isinteger(exponent)), exponent)
 end
 function _powered_gauge_polynomial(set::Union{Sets.PolySet,Sets.ConvexPolySet}, x, p)
-    poly = _monomial_polynomial(set.p)
+    poly = MP.polynomial(set.p)
     return _homogeneous_polynomial_power(poly(MP.variables(poly) => x), set.degree, p)
 end
 function _powered_gauge_polynomial(set::Sets.Ellipsoid, x, p)
@@ -119,8 +117,12 @@ function _powered_gauge_polynomial(set::Sets.PolarLpSum, x, p)
     return _nested_powered_gauge_polynomial(Val(set.p == p), set, x, p)
 end
 function _nested_powered_gauge_polynomial(::Val{true}, set, x, p)
-    return _powered_gauge_polynomial(set.first, x, p) +
-           _powered_gauge_polynomial(set.second, x, p)
+    return +(
+        _promote_basis(
+            _powered_gauge_polynomial(set.first, x, p),
+            _powered_gauge_polynomial(set.second, x, p),
+        )...,
+    )
 end
 
 function JuMP.build_constraint(
@@ -135,11 +137,15 @@ function JuMP.build_constraint(
     end
     x = Sets.space_variables(subset)
     p = superset.set.p
-    residual =
-        _powered_gauge_polynomial(subset, x, p) -
-        _powered_gauge_polynomial(superset.set, x, p)
+    residual = -(
+        _promote_basis(
+            _powered_gauge_polynomial(subset, x, p),
+            _powered_gauge_polynomial(superset.set, x, p),
+        )...,
+    )
     if !iszero(margin)
-        residual -= margin * _homogeneous_polynomial_power(sum(x .^ 2), 2, p)
+        ball = _homogeneous_polynomial_power(sum(x .^ 2), 2, p)
+        residual = -(_promote_basis(residual, margin * ball)...)
     end
     return JuMP.build_constraint(_error, residual, SOSCone())
 end

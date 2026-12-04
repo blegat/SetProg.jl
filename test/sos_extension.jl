@@ -224,9 +224,16 @@ end
         # rectangular and singular maps. Indexing monomials are insufficient.
         for A in ([1.0 0.5 -0.25; 0.0 0.5 0.0], zeros(2, 3))
             mapped = SetProg.apply_matrix(gram, A, y, 2)
-            @test MP.polynomial(mapped) ≈
-                  monomial_polynomial(MP.polynomial(gram)(x => A*y))
+            @test mapped.basis isa MB.SubBasis{Chebyshev}
+            @test MP.polynomial(mapped) ≈ MP.polynomial(gram)(x => A*y)
         end
+        # The basis is only converted to combine different basis families
+        ext = Base.get_extension(SetProg, :SetProgSumOfSquaresExt)
+        same = ext._promote_basis(gram, 2gram)
+        @test all(p -> MP.basis_family(p) == Chebyshev, same)
+        mixed = ext._promote_basis(gram, x[1]^2)
+        @test all(p -> MP.basis_family(p) == Monomial, mixed)
+        @test mixed[1] ≈ monomial_polynomial(gram)
         sizes = Int[]
         for B in (Monomial, Chebyshev)
             family =
