@@ -14,7 +14,7 @@ function SetProg.rectangle_integrate(p::MP.AbstractPolynomialLike, vertex)
     return sum(SetProg.rectangle_integrate(t, vertex) for t in MP.terms(p))
 end
 function SetProg.rectangle_integrate(p::SumOfSquares.GramMatrix, vertex)
-    return SetProg.rectangle_integrate(_monomial_polynomial(p), vertex)
+    return SetProg.rectangle_integrate(MP.polynomial(p), vertex)
 end
 function SetProg.integrate_monomials(
     monos::AbstractVector{<:MP.AbstractMonomial},
@@ -23,7 +23,8 @@ function SetProg.integrate_monomials(
     return SetProg.integrate_decompositions(SetProg.decompose.(monos), polytope)
 end
 function SetProg.integrate(p::MP.AbstractPolynomial, polytope::Polyhedron)
-    q = _monomial_polynomial(p)
+    # The integrals are computed for each monomial
+    q = MB.convert_basis(MB.FullBasis{MB.Monomial}(MP.variables(p)), p)
     return MP.coefficients(q)'SetProg.integrate_monomials(MP.monomials(q), polytope)
 end
 SetProg.decompose(mono::MP.AbstractMonomial) = SetProg.decompose(MP.exponents(mono))
@@ -32,7 +33,9 @@ function SetProg.all_exponents(set::Union{Sets.PolySet,Sets.ConvexPolySet})
     # Nonhomogeneous Gram bases introduce coefficient expressions of lower
     # degree, even when constraints require those expressions to vanish.
     selected = set.degree isa Int ? [set.degree] : set.degree
-    degrees = sort!(union(selected, MP.degree.(MP.monomials(_monomial_polynomial(set.p)))))
+    p = MP.polynomial(set.p)
+    p = MB.convert_basis(MB.FullBasis{MB.Monomial}(MP.variables(p)), p)
+    degrees = sort!(union(selected, MP.degree.(MP.monomials(p))))
     return MP.exponents.(MP.monomials(Sets.space_variables(set), degrees))
 end
 function SetProg.evaluate_monomials(
@@ -41,7 +44,10 @@ function SetProg.evaluate_monomials(
 ) where {T}
     U = MA.promote_operation(*, Float64, T)
     total = zero(MA.promote_operation(+, U, U))
-    for t in MP.terms(_monomial_polynomial(set.p))
+    # `monomial_value` gives the value for each monomial
+    p = MP.polynomial(set.p)
+    p = MB.convert_basis(MB.FullBasis{MB.Monomial}(MP.variables(p)), p)
+    for t in MP.terms(p)
         total = MA.add_mul!!(
             total,
             monomial_value(MP.exponents(MP.monomial(t))),

@@ -13,14 +13,15 @@ function JuMP.build_constraint(
        (
            !(subset.degree isa Int) ||
            !(supset.degree isa Int) ||
-           MP.mindegree(_monomial_polynomial(subset.p)) != subset.degree ||
-           MP.mindegree(_monomial_polynomial(supset.p)) != supset.degree
+           MP.mindegree(MP.polynomial(subset.p)) != subset.degree ||
+           MP.mindegree(MP.polynomial(supset.p)) != supset.degree
        )
         return SetProg.InclusionConstraint(subset, supset, (; S_procedure_scaling, margin))
     end
     @assert iszero(margin)
     @assert S_procedure_scaling === nothing || isone(S_procedure_scaling)
-    q, p = _promote_basis(subset.p, supset.p)
+    q = subset.p
+    p = sup_powerset.set.p
     JuMP.build_constraint(_error, q - p, SOSCone())
 end
 
@@ -117,12 +118,8 @@ function _powered_gauge_polynomial(set::Sets.PolarLpSum, x, p)
     return _nested_powered_gauge_polynomial(Val(set.p == p), set, x, p)
 end
 function _nested_powered_gauge_polynomial(::Val{true}, set, x, p)
-    return +(
-        _promote_basis(
-            _powered_gauge_polynomial(set.first, x, p),
-            _powered_gauge_polynomial(set.second, x, p),
-        )...,
-    )
+    return _powered_gauge_polynomial(set.first, x, p) +
+           _powered_gauge_polynomial(set.second, x, p)
 end
 
 function JuMP.build_constraint(
@@ -137,15 +134,11 @@ function JuMP.build_constraint(
     end
     x = Sets.space_variables(subset)
     p = superset.set.p
-    residual = -(
-        _promote_basis(
-            _powered_gauge_polynomial(subset, x, p),
-            _powered_gauge_polynomial(superset.set, x, p),
-        )...,
-    )
+    residual =
+        _powered_gauge_polynomial(subset, x, p) -
+        _powered_gauge_polynomial(superset.set, x, p)
     if !iszero(margin)
-        ball = _homogeneous_polynomial_power(sum(x .^ 2), 2, p)
-        residual = -(_promote_basis(residual, margin * ball)...)
+        residual -= margin * _homogeneous_polynomial_power(sum(x .^ 2), 2, p)
     end
     return JuMP.build_constraint(_error, residual, SOSCone())
 end

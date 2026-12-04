@@ -15,28 +15,6 @@ import SetProg.Sets
 import MathOptInterface as MOI
 import MutableArithmetics as MA
 
-# Polynomial bases such as Chebyshev are preserved by `MP.polynomial`; expand
-# into the monomial basis to reason about monomial degrees and exponents.
-function _monomial_polynomial(p)
-    q = MP.polynomial(p)
-    return _monomial_polynomial(MP.basis_family(q), q)
-end
-_monomial_polynomial(::Type{MB.Monomial}, q) = q
-function _monomial_polynomial(::Type, q)
-    return MB.convert_basis(MB.FullBasis{MB.Monomial}(MP.variables(q)), q)
-end
-
-# Polynomials of different basis families cannot be combined, so they are
-# expanded in the monomial basis in that case only.
-function _promote_basis(p, q)
-    p = MP.polynomial(p)
-    q = MP.polynomial(q)
-    if MP.basis_family(p) == MP.basis_family(q)
-        return p, q
-    end
-    return _monomial_polynomial(p), _monomial_polynomial(q)
-end
-
 function new_polyvars(n::Int)
     DynamicPolynomials.@polyvar x[1:n]
     return x
