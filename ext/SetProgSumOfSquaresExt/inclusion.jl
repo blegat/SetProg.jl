@@ -3,7 +3,7 @@
 function JuMP.build_constraint(
     _error::Function,
     subset::Union{Sets.PolySet,Sets.ConvexPolySet},
-    sup_powerset::PowerSet{<:Union{Sets.PolySet,Sets.ConvexPolySet}};
+    sup_powerset::SetProg.PowerSet{<:Union{Sets.PolySet,Sets.ConvexPolySet}};
     S_procedure_scaling = nothing,
     margin = 0,
 )
@@ -16,7 +16,7 @@ function JuMP.build_constraint(
            MP.mindegree(_monomial_polynomial(subset.p)) != subset.degree ||
            MP.mindegree(_monomial_polynomial(supset.p)) != supset.degree
        )
-        return InclusionConstraint(subset, supset, (; S_procedure_scaling, margin))
+        return SetProg.InclusionConstraint(subset, supset, (; S_procedure_scaling, margin))
     end
     @assert iszero(margin)
     @assert S_procedure_scaling === nothing || isone(S_procedure_scaling)
@@ -25,7 +25,7 @@ function JuMP.build_constraint(
 end
 
 # S-procedure: Q ⊆ P <=> q - p is SOS
-function s_procedure(model, subset, supset; S_procedure_scaling = nothing)
+function SetProg.s_procedure(model, subset, supset; S_procedure_scaling = nothing)
     q = subset.p
     p = supset.p
     if S_procedure_scaling === nothing
@@ -54,7 +54,7 @@ end
 # Use build_constraint when SumOfSquares#66 if λ = β (e.g. homogeneous)
 function JuMP.add_constraint(
     model::JuMP.Model,
-    constraint::InclusionConstraint{
+    constraint::SetProg.InclusionConstraint{
         <:Union{Sets.ConvexPolySet,Sets.ConvexPolynomialSet},
         <:HalfSpace,
     },
@@ -71,7 +71,7 @@ function JuMP.add_constraint(
         λ = @variable(model, lower_bound=0.0, base_name = "λ")
         cref = @constraint(model, (p - 1) - λ * hs in SOSCone())
     else
-        β = _unstable_constantify(h.β)
+        β = SetProg._unstable_constantify(h.β)
         if β isa Number
             # TODO what is a good value for β ???
             λ = β/2
@@ -89,7 +89,7 @@ const _PolynomialLpSource =
     Union{SetProg.SetVariableRef{<:Any,<:SetProg.PolySet},Sets.PolySet,Sets.ConvexPolySet}
 function SetProg.set_space(
     space::SetProg.Space,
-    ::InclusionConstraint{<:_PolynomialLpSource,<:Sets.PolarLpSum},
+    ::SetProg.InclusionConstraint{<:_PolynomialLpSource,<:Sets.PolarLpSum},
 )
     return SetProg.set_space(space, SetProg.PrimalSpace)
 end
@@ -128,12 +128,12 @@ end
 function JuMP.build_constraint(
     _error::Function,
     subset::Union{Sets.PolySet,Sets.ConvexPolySet},
-    superset::PowerSet{<:Sets.PolarLpSum};
+    superset::SetProg.PowerSet{<:Sets.PolarLpSum};
     margin::Real = 0,
 )
     margin >= 0 || throw(ArgumentError("margin must be nonnegative"))
     if SetProg.need_variablify(superset.set)
-        return InclusionConstraint(subset, superset.set, (; margin))
+        return SetProg.InclusionConstraint(subset, superset.set, (; margin))
     end
     x = Sets.space_variables(subset)
     p = superset.set.p

@@ -1,6 +1,6 @@
 
 # TODO simplify when https://github.com/JuliaOpt/SumOfSquares.jl/issues/3 is done
-function _moment_matrix(f, monos)
+function SetProg._moment_matrix(f, monos)
     # Takes into account that some monomials are the same so they should
     # have the same value
     first_exponents = MP.exponents(first(monos)^2)
@@ -42,7 +42,7 @@ function JuMP.add_constraint(
             return convert(U, @variable(model))
         end
     end
-    ν = _moment_matrix(variable, monos)
+    ν = SetProg._moment_matrix(variable, monos)
     @constraint(model, ν.Q.Q in MOI.PositiveSemidefiniteConeTriangle(length(monos)))
     p = SetProg.Sets.gauge1(set)
     # The cache shares symbolic entries for repeated monomials. Build the

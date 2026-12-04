@@ -11,51 +11,9 @@ import MultivariateBases as MB
 import StarAlgebras as SA
 import DynamicPolynomials
 import SetProg
-import SetProg:
-    _unstable_constantify,
-    data,
-    lift_space_variables,
-    Data,
-    DualSpace,
-    HintPoint,
-    InclusionConstraint,
-    InteriorPoint,
-    MA,
-    MOI,
-    MembershipConstraint,
-    PolySet,
-    PowerSet,
-    PrimalSpace,
-    SetConstraintRef,
-    Sets,
-    Space,
-    SpaceIndex,
-    Spaces,
-    _moment_matrix,
-    _value,
-    all_exponents,
-    apply_map,
-    apply_matrix,
-    apply_transformation,
-    constrain_convex,
-    decompose,
-    evaluate_monomials,
-    integrate,
-    integrate_decompositions,
-    integrate_monomials,
-    l1_integral,
-    linear_algebraic_surface,
-    perspective_dual_polyset,
-    polar_perspective_ellipsoid,
-    poly_eval,
-    power_integrate,
-    quad_form,
-    rectangle_integrate,
-    s_procedure,
-    sublevel_eval,
-    transformation,
-    transformed_constraint,
-    variable_set
+import SetProg.Sets
+import MathOptInterface as MOI
+import MutableArithmetics as MA
 
 # Polynomial bases such as Chebyshev are preserved by `MP.polynomial`; expand
 # into the monomial basis to reason about monomial degrees and exponents.
@@ -90,7 +48,7 @@ end
 
 function piecewise_ellipsoid_continuity(model, set, n)
     x = new_polyvars(n)
-    q = [quad_form(piece.Q, x) for piece in set.sets]
+    q = [SetProg.quad_form(piece.Q, x) for piece in set.sets]
     for i in eachindex(set.graph)
         for (j, v) in set.graph[i]
             if i < j
@@ -107,49 +65,34 @@ using Polyhedra
 using SumOfSquares
 import MultivariatePolynomials as MP
 import MultivariateBases as MB
-import .._monomial_polynomial
-import SetProg.Sets:
-    AbstractSet,
-    ConvexPolySet,
-    ConvexPolynomialSet,
-    Householder,
-    PolySet,
-    UnknownSet,
-    _print_gauge_function,
-    dimension,
-    gauge1,
-    perspective_variable,
-    scaling_function,
-    space_variables,
-    zero_eliminate
 
-function PolySet(degree::Sets.PolynomialDegrees, p::GramMatrix{T,B,U}) where {T,B,U}
-    return PolySet{T,B,U,typeof(p)}(degree, p)
+function Sets.PolySet(degree::Sets.PolynomialDegrees, p::GramMatrix{T,B,U}) where {T,B,U}
+    return Sets.PolySet{T,B,U,typeof(p)}(degree, p)
 end
-function ConvexPolySet(
+function Sets.ConvexPolySet(
     degree::Sets.PolynomialDegrees,
     p::GramMatrix{T,B,U},
     ::Nothing,
 ) where {T,B,U}
-    return ConvexPolySet{T,B,U,typeof(p),Nothing}(degree, p, nothing)
+    return Sets.ConvexPolySet{T,B,U,typeof(p),Nothing}(degree, p, nothing)
 end
-function ConvexPolynomialSet(
+function Sets.ConvexPolynomialSet(
     degree::Int,
     q::GramMatrix{T,B,U},
     z::V,
     x::Vector{V},
 ) where {T,B,U,V}
-    return ConvexPolynomialSet{T,B,U,typeof(q),V}(degree, q, z, x)
+    return Sets.ConvexPolynomialSet{T,B,U,typeof(q),V}(degree, q, z, x)
 end
-function Householder(
-    set::AbstractSet{T},
+function Sets.Householder(
+    set::Sets.AbstractSet{T},
     p,
     h::Vector{Float64},
     z::V,
     x::Vector{V},
 ) where {T,V}
     U = MP.coefficient_type(p)
-    return Householder{T,typeof(set),U,typeof(p),V}(set, p, h, z, x)
+    return Sets.Householder{T,typeof(set),U,typeof(p),V}(set, p, h, z, x)
 end
 include("Sets/polynomials.jl")
 include("Sets/transformations.jl")

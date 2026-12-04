@@ -1,24 +1,34 @@
 
-function polar_perspective_ellipsoid(ell, point::HintPoint, z, x::AbstractVector)
+function SetProg.polar_perspective_ellipsoid(
+    ell,
+    point::SetProg.HintPoint,
+    z,
+    x::AbstractVector,
+)
     y = [z; x]
     H = Sets._householder(point.h)
     p = y' * H * Sets._perspective_cat(ell) * H * y
     return Sets.perspective_dual(Sets.Householder(ell, p, point.h, z, x))
 end
 
-function perspective_dual_polyset(set, point::HintPoint, z, x::AbstractVector)
+function SetProg.perspective_dual_polyset(
+    set,
+    point::SetProg.HintPoint,
+    z,
+    x::AbstractVector,
+)
     y = [z; x]
     H = Sets._householder(point.h)
     p = Sets.perspective_gauge0(set)(y => H * y)
     return Sets.perspective_dual(Sets.Householder(set, p, point.h, z, x))
 end
 # For `CenterPoint`, `q` should be non-perspective, need refactoring
-function perspective_dual_polyset(degree, q, point::InteriorPoint, z, x)
+function SetProg.perspective_dual_polyset(degree, q, point::SetProg.InteriorPoint, z, x)
     set = Sets.ConvexPolynomialSet(degree, q, z, x)
-    perspective_dual_polyset(set, point, z, x)
+    SetProg.perspective_dual_polyset(set, point, z, x)
 end
 function polyset(;
-    point::Union{Nothing,HintPoint} = nothing,
+    point::Union{Nothing,SetProg.HintPoint} = nothing,
     symmetric::Bool = false,
     degree::Union{Sets.PolynomialDegrees,Nothing} = nothing,
     dimension::Union{Int,Nothing} = nothing,
@@ -53,7 +63,7 @@ function polyset(;
             error("Space variables set does not correspond to superset space variables.")
         end
     end
-    return PolySet(
+    return SetProg.PolySet(
         point,
         symmetric,
         degree,
@@ -66,7 +76,7 @@ function polyset(;
     )
 end
 
-function constrain_convex(model, p, vars)
+function SetProg.constrain_convex(model, p, vars)
     hessian = MP.differentiate(p, vars, 2)
     # We do not just do `@constraint(model, p in SOSConvex())` as we would
     # like to have access to the PSD matrix of variables for the det volume heuristic
@@ -97,28 +107,29 @@ function constrain_convex(model, p, vars)
     return MultivariateMoments.value_matrix(s)
 end
 
-function variable_set(
+function SetProg.variable_set(
     model::JuMP.AbstractModel,
-    set::PolySet,
-    space::Space,
+    set::SetProg.PolySet,
+    space::SetProg.Space,
     space_dimension,
     space_polyvars,
 )
     n = space_dimension
     explicit_degrees = !(set.degree isa Int)
     explicit_degrees &&
-        space != PrimalSpace &&
+        space != SetProg.PrimalSpace &&
         throw(
             ArgumentError("explicit polynomial degree selections require primal modeling"),
         )
-    d = data(model)
+    d = SetProg.data(model)
     if explicit_degrees
         degrees = div(minimum(set.degree), 2):div(maximum(set.degree), 2)
         monos = MP.monomials(space_polyvars, degrees)
     elseif set.symmetric
         monos = MP.monomials(space_polyvars, div(set.degree, 2))
     else
-        monos = MP.monomials(lift_space_variables(d, space_polyvars), div(set.degree, 2))
+        lifted = SetProg.lift_space_variables(d, space_polyvars)
+        monos = MP.monomials(lifted, div(set.degree, 2))
     end
     basis = MultivariateBases.explicit_basis_covering(
         MultivariateBases.FullBasis{set.basis}(MP.variables(monos)),
@@ -158,7 +169,7 @@ function variable_set(
             end
         end
         if set.convex
-            proof = constrain_convex(model, p, space_polyvars)
+            proof = SetProg.constrain_convex(model, p, space_polyvars)
             return Sets.ConvexPolySet(set.degree, p, proof)
         end
         return Sets.PolySet(set.degree, p)
@@ -174,19 +185,24 @@ function variable_set(
                     t -> MP.degree(t) == set.degree,
                     _monomial_polynomial(p),
                 )
-            convexity_proof = constrain_convex(model, convex_polynomial, space_polyvars)
-            if space == PrimalSpace
+            convexity_proof =
+                SetProg.constrain_convex(model, convex_polynomial, space_polyvars)
+            if space == SetProg.PrimalSpace
                 return Sets.ConvexPolySet(set.degree, p, convexity_proof)
             else
-                @assert space == DualSpace
+                @assert space == SetProg.DualSpace
                 return Polyhedra.polar(Sets.ConvexPolySet(set.degree, p, convexity_proof))
             end
         else
-            constrain_convex(model, MP.subs(p, d.perspective_polyvar => 1), space_polyvars)
-            if space == PrimalSpace
+            SetProg.constrain_convex(
+                model,
+                MP.subs(p, d.perspective_polyvar => 1),
+                space_polyvars,
+            )
+            if space == SetProg.PrimalSpace
                 error("Non-symmetric PolySet in PrimalSpace not implemented yet")
             else
-                @assert space == DualSpace
+                @assert space == SetProg.DualSpace
                 if set.point === nothing
                     throw(
                         ArgumentError(
@@ -194,7 +210,7 @@ function variable_set(
                         ),
                     )
                 end
-                return perspective_dual_polyset(
+                return SetProg.perspective_dual_polyset(
                     set.degree,
                     p,
                     set.point,
@@ -205,7 +221,7 @@ function variable_set(
         end
     else
         if set.symmetric
-            if space == PrimalSpace
+            if space == SetProg.PrimalSpace
                 if set.superset !== nothing
                     p = _add_reference(set.superset.p, p)
                 end
@@ -218,7 +234,7 @@ function variable_set(
         end
     end
 end
-function _value(convexity_proof::MultivariateMoments.SymMatrix)
+function SetProg._value(convexity_proof::MultivariateMoments.SymMatrix)
     return MultivariateMoments.SymMatrix(JuMP.value.(convexity_proof.Q), convexity_proof.n)
 end
 

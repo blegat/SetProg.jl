@@ -1,3 +1,3 @@
-function SumOfSquares.moment_matrix(cref::SetConstraintRef)
-    return SumOfSquares.moment_matrix(transformed_constraint(cref))
+function SumOfSquares.moment_matrix(cref::SetProg.SetConstraintRef)
+    return SumOfSquares.moment_matrix(SetProg.transformed_constraint(cref))
 end
