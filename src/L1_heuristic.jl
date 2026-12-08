@@ -8,74 +8,178 @@ Base.show(io::IO, l::L1Heuristic) = print(io, "L1-heuristic(", l.set, ")")
 
 set_space(space::Space, ::L1Heuristic, ::JuMP.Model) = space
 
-function power_integrate(exponent, bound)
-    exp = exponent + 1
-    @assert isodd(exp)
-    return (2/exp) * bound^exp
-end
+# The integrals are computed with a quadrature rule that is exact for
+# polynomials of the integrand degree. The integrand is only evaluated at the
+# nodes, so it can be expressed in any polynomial basis without conversion to
+# the monomial basis, which is numerically unstable for, e.g., Chebyshev bases
+# of large degree.
+#
+# Up to SetProg v0.4.8, the integrals over polytopes were computed instead with
+# (13) of [BBDKV11] for each monomial. It has the advantage of computing in the
+# arithmetic of the polytope, e.g., giving exact `Rational` integrals for a
+# rational polytope, but it requires the monomial basis and its alternating
+# sums suffer from cancellations for large degrees.
+#
+# [BBDKV11] Baldoni, V., Berline, N., De Loera, J., Köppe, M., & Vergne, M. (2011).
+# How to integrate a polynomial over a simplex. Mathematics of Computation, 80(273), 297-325.
 
-struct PowerOfLinearForm
-    coefficients::Vector{Int}
-    power::Int
-end
-struct Decomposition
-    coefficients::Vector{Float64}
-    forms::Vector{PowerOfLinearForm}
-end
-
-using Combinatorics
 using Polyhedra
 using LinearAlgebra
 
-# See (6) of [BBDKV11]
-function _linear_simplex(l::PowerOfLinearForm, s)
-    iszero(l.power) && return 1
-    ls = [l.coefficients'si for si in points(s)]
-    sum(prod(i -> ls[i]^k[i], eachindex(ls)) for k in multiexponents(npoints(s), l.power))
-end
-function _integrate(l::PowerOfLinearForm, s)
-    current = Polyhedra.unscaled_volume_simplex(s)  * _linear_simplex(l, s)
-    # Should multiply by `factorial(l.power) / factorial(l.power + fulldim(s))`
-    # but we want computing `factorial` as it needs big integer for arguments above 20.
-    for i in (l.power + 1):(l.power + fulldim(s))
-        current /= i
-    end
-    return current
-end
-function integrate(l::PowerOfLinearForm, s, cache::Dict{PowerOfLinearForm, Float64})
-    if !haskey(cache, l)
-        cache[l] = _integrate(l, s)
-    end
-    return cache[l]
+struct Quadrature
+    nodes::Vector{Vector{Float64}}
+    weights::Vector{Float64}
 end
 
-function integrate_simplex!(ints::Vector{Float64}, decs::Vector{Decomposition}, simplex,
-                            cache = Dict{PowerOfLinearForm, Float64}())
-    empty!(cache)
-    for (i, dec) in enumerate(decs)
-        ints[i] += sum(dec.coefficients[j] * integrate(dec.forms[j], simplex, cache)
-                       for j in eachindex(dec.forms))
+Quadrature() = Quadrature(Vector{Float64}[], Float64[])
+
+"""
+    gauss_jacobi(n::Integer, α::Integer)
+
+Return the nodes and weights of the `n`-point Gauss rule for
+`∫_0^1 f(t) (1 - t)^α dt`, exact if `f` is a polynomial of degree at most
+`2n - 1`. They are computed with the Golub-Welsch algorithm from the recurrence
+of the Jacobi polynomials for the weight `(1 - x)^α` on `[-1, 1]`.
+"""
+function gauss_jacobi(n::Integer, α::Integer)
+    a = map(0:(n-1)) do k
+        if iszero(k)
+            return -α / (α + 2)
+        end
+        s = 2k + α
+        return -α^2 / (s * (s + 2))
     end
+    b = map(1:(n-1)) do k
+        s = 2k + α
+        return 2k * (k + α) / (s * sqrt(s^2 - 1))
+    end
+    eig = LinearAlgebra.eigen(LinearAlgebra.SymTridiagonal(a, b))
+    # Map `x ∈ [-1, 1]` to `t = (1 + x) / 2 ∈ [0, 1]`
+    return (1 .+ eig.values) ./ 2, eig.vectors[1, :] .^ 2 ./ (α + 1)
 end
-function integrate_decompositions(decs::Vector{Decomposition}, polytope::Polyhedron,
-                                  cache = Dict{PowerOfLinearForm, Float64}())
-    integrals = zeros(length(decs))
+
+_num_nodes(degree) = div(degree, 2) + 1
+
+"""
+    simplex_quadrature!(quad::Quadrature, simplex, degree)
+
+Add to `quad` the nodes and weights of the conical product rule of the simplex
+`simplex`, exact for polynomials of degree at most `degree`. The simplex is
+mapped to the unit cube with collapsed coordinates
+`λ_i = t_i (1 - t_1) ⋯ (1 - t_{i-1})` whose Jacobian
+`(1 - t_1)^(n-1) ⋯ (1 - t_{n-1})` is handled by Gauss-Jacobi rules.
+"""
+function simplex_quadrature!(quad::Quadrature, simplex, degree)
+    vertices = [float.(Polyhedra.coord(v)) for v in Polyhedra.points(simplex)]
+    origin = vertices[1]
+    edges = reduce(hcat, [v - origin for v in vertices[2:end]])
+    n = length(origin)
+    m = _num_nodes(degree)
+    rules = [gauss_jacobi(m, n - i) for i in 1:n]
+    volume = abs(LinearAlgebra.det(edges))
+    for I in CartesianIndices(ntuple(_ -> m, n))
+        λ = zeros(n)
+        remaining = 1.0
+        weight = volume
+        for i in 1:n
+            t = rules[i][1][I[i]]
+            λ[i] = remaining * t
+            remaining *= 1 - t
+            weight *= rules[i][2][I[i]]
+        end
+        push!(quad.nodes, origin + edges * λ)
+        push!(quad.weights, weight)
+    end
+    return quad
+end
+
+"""
+    polytope_quadrature(polytope::Polyhedra.Polyhedron, degree)
+
+Return a quadrature rule over the polytope `polytope`, exact for polynomials of
+degree at most `degree`, by triangulating it.
+"""
+function polytope_quadrature(polytope::Polyhedra.Polyhedron, degree)
+    quad = Quadrature()
     for Δ in Polyhedra.triangulation(polytope)
-        integrate_simplex!(integrals, decs, Δ, cache)
+        simplex_quadrature!(quad, Δ, degree)
     end
-    return integrals
+    return quad
 end
 
-function integrate_gauge_like(set, polytope, decs, val, cache)
-    integrals = integrate_decompositions(decs, polytope, cache)
-    return evaluate_monomials(exps -> integrals[val[exps]], set)
+"""
+    rectangle_quadrature(vertex::AbstractVector, degree)
+
+Return the tensor product Gauss-Legendre rule over the rectangle with vertices
+`-vertex` and `vertex`, exact for polynomials of degree at most `degree`.
+"""
+function rectangle_quadrature(vertex::AbstractVector, degree)
+    t, w = gauss_jacobi(_num_nodes(degree), 0)
+    quad = Quadrature()
+    for I in CartesianIndices(ntuple(_ -> length(t), length(vertex)))
+        push!(quad.nodes, [v * (2t[I[i]] - 1) for (i, v) in enumerate(vertex)])
+        push!(quad.weights, prod(2v * w[I[i]] for (i, v) in enumerate(vertex)))
+    end
+    return quad
 end
+
+"""
+    rectangle_integrate(f, vertex::AbstractVector)
+
+Return the integral of `f` over the rectangle with vertices `-vertex` and
+`vertex`.
+"""
+function rectangle_integrate(f, vertex::AbstractVector)
+    return integrate(f, rectangle_quadrature(vertex, integration_degree(f)))
+end
+
+"""
+    integrate(f, polytope::Polyhedra.Polyhedron)
+
+Return the integral of `f` over the polytope `polytope`.
+"""
+function integrate(f, polytope::Polyhedra.Polyhedron)
+    return integrate(f, polytope_quadrature(polytope, integration_degree(f)))
+end
+
+integration_degree(::Sets.Ellipsoid) = 2
+integration_degree(::Sets.PolarPoint) = 1
+integration_degree(set::Sets.Piecewise) = maximum(integration_degree, set.sets)
+
+# Returns `∑ w_k ξ_k ξ_k'` if `quad` has weights `w_k` and nodes `ξ_k`
+function _second_moments(quad::Quadrature, n)
+    M = zeros(n, n)
+    for (ξ, w) in zip(quad.nodes, quad.weights)
+        LinearAlgebra.BLAS.syr!('U', w, ξ, M)
+    end
+    return LinearAlgebra.Symmetric(M)
+end
+
+function integrate(set::Sets.Ellipsoid{T}, quad::Quadrature) where {T}
+    n = Sets.dimension(set)
+    M = _second_moments(quad, n)
+    U = MA.promote_operation(*, Float64, T)
+    total = zero(MA.promote_operation(+, U, U))
+    for j in 1:n
+        for i in 1:n
+            total = MA.add_mul!!(total, M[i, j], set.Q[i, j])
+        end
+    end
+    return total
+end
+
+function integrate(set::Sets.PolarPoint{T}, quad::Quadrature) where {T}
+    m = sum(w * ξ for (ξ, w) in zip(quad.nodes, quad.weights))
+    U = MA.promote_operation(*, Float64, T)
+    total = zero(MA.promote_operation(+, U, U))
+    for i in 1:Sets.dimension(set)
+        total = MA.add_mul!!(total, m[i], set.a[i])
+    end
+    return total
+end
+
 function l1_integral(set, polytope::Polyhedra.Polyhedron)
-    decs = Decomposition[]
-    val = Dict(exps => length(push!(decs, decompose(exps)))
-                for exps in all_exponents(set))
-    cache = Dict{PowerOfLinearForm, Float64}()
-    return integrate_gauge_like(set, polytope, decs, val, cache)
+    return integrate(set, polytope)
 end
 
 
@@ -111,76 +215,8 @@ function l1_integral(set::Union{Sets.PolySet,
     return rectangle_integrate(set.p, vertex)
 end
 
-# See (13) of [BBDKV11]
-#[BBDKV11] Baldoni, V., Berline, N., De Loera, J., Köppe, M., & Vergne, M. (2011).
-# How to integrate a polynomial over a simplex. Mathematics of Computation, 80(273), 297-325.
-function decompose(exps::Vector{Int})
-    f(i) = 0:i
-    d = sum(exps)
-    if iszero(d)
-        return Decomposition([1.0], [PowerOfLinearForm(zeros(Int, length(exps)), 0)])
-    end
-    # `factorial` is limited to `d <= 20`.
-    deno = prod(Float64, 1:d)
-    coefficients = Float64[]
-    forms = PowerOfLinearForm[]
-    for p in Iterators.product(f.(exps)...)
-        dp = sum(p)
-        iszero(dp) && continue
-        coef = prod(i -> binomial(exps[i], p[i]), eachindex(p))
-        if isodd(d - dp)
-            coef = -coef
-        end
-        push!(coefficients, coef / deno)
-        push!(forms, PowerOfLinearForm(collect(p), d))
-    end
-    return Decomposition(coefficients, forms)
-end
-function ell_exponents(i, j, n)
-    exps = zeros(Int, n)
-    exps[i] += 1
-    exps[j] += 1
-    return exps
-end
-function all_exponents(set::Union{Sets.Ellipsoid,Sets.Piecewise{<:Any, <:Sets.Ellipsoid}})
-    return [ell_exponents(i, j, Sets.dimension(set)) for j in 1:Sets.dimension(set) for i in 1:j]
-end
-function all_exponents(set::Sets.Piecewise)
-    # TODO check that all polysets have same exponents
-    return all_exponents(set.sets[1])
-end
-function lin_exponents(i, n)
-    exps = zeros(Int, n)
-    exps[i] += 1
-    return exps
-end
-function all_exponents(set::Union{Sets.PolarPoint,Sets.Piecewise{<:Any,<:Sets.PolarPoint}})
-    return [lin_exponents(i, Sets.dimension(set)) for i in 1:Sets.dimension(set)]
-end
-function evaluate_monomials(monomial_value::Function, set::Sets.Ellipsoid{T}) where T
-    U = MA.promote_operation(*, Float64, T)
-    total = zero(MA.promote_operation(+, U, U))
-    for j in 1:Sets.dimension(set)
-        for i in 1:Sets.dimension(set)
-            total = MA.add_mul!!(total, monomial_value(ell_exponents(i, j, Sets.dimension(set))), set.Q[i, j])
-        end
-    end
-    return total
-end
-function evaluate_monomials(monomial_value::Function, set::Sets.PolarPoint{T}) where T
-    U = MA.promote_operation(*, Float64, T)
-    total = zero(MA.promote_operation(+, U, U))
-    for i in 1:Sets.dimension(set)
-        total = MA.add_mul!!(total, monomial_value(lin_exponents(i, Sets.dimension(set))), set.a[i])
-    end
-    return total
-end
 function l1_integral(set::Sets.Piecewise{T, <:Union{Sets.PolarPoint{T}, Sets.Ellipsoid{T}, Sets.PolySet{T}}},
                      ::Nothing) where T
-    decs = Decomposition[]
-    val = Dict(exps => length(push!(decs, decompose(exps)))
-               for exps in all_exponents(set))
-    cache = Dict{PowerOfLinearForm, Float64}()
     U = MA.promote_operation(*, Float64, T)
     total = zero(MA.promote_operation(+, U, U))
     for (set, piece) in zip(set.sets, set.pieces)
@@ -191,7 +227,7 @@ function l1_integral(set::Sets.Piecewise{T, <:Union{Sets.PolarPoint{T}, Sets.Ell
         # We normalize as the norm of each ray is irrelevant
         cut = normalize(sum(normalize ∘ Polyhedra.coord, rays(piece))) # Just a heuristic, open to better ideas
         polytope = piece ∩ HalfSpace(cut, one(eltype(cut)))
-        total = MA.add!!(total, integrate_gauge_like(set, polytope, decs, val, cache))
+        total = MA.add!!(total, integrate(set, polytope))
     end
     return total
 end

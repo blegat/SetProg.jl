@@ -29,7 +29,7 @@ end
         triangle = polyhedron(convexhull([0.0, 0.0], [1.0, 0.0], [0.0, 1.0]))
         @test SetProg.integrate(x^2 + 2x*y + 3y^2, triangle) ≈ 5 / 12
         @test SetProg.integrate(1.0 + 0*x, triangle) ≈ 1 / 2
-        @test SetProg.integrate_monomials(monomials([x, y], 2), triangle) ≈
+        @test [SetProg.integrate(m, triangle) for m in monomials([x, y], 2)] ≈
               [1/12, 1/24, 1/12]
     end
 

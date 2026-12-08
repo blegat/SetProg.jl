@@ -1,60 +1,50 @@
-function SetProg.rectangle_integrate(m::MP.AbstractMonomialLike, vertex)
-    exp = MP.exponents(m)
-    if any(isodd, exp)
-        return zero(SetProg.power_integrate(2, vertex[1]))
-    else
-        @assert length(exp) == length(vertex)
-        return prod(SetProg.power_integrate.(exp, vertex))
-    end
-end
-function SetProg.rectangle_integrate(t::MP.AbstractTermLike, vertex)
-    return MP.coefficient(t) * SetProg.rectangle_integrate(MP.monomial(t), vertex)
-end
-function SetProg.rectangle_integrate(p::MP.AbstractPolynomialLike, vertex)
-    return sum(SetProg.rectangle_integrate(t, vertex) for t in MP.terms(p))
-end
-function SetProg.rectangle_integrate(p::SumOfSquares.GramMatrix, vertex)
-    return SetProg.rectangle_integrate(MP.polynomial(p), vertex)
-end
-function SetProg.integrate_monomials(
-    monos::AbstractVector{<:MP.AbstractMonomial},
-    polytope::Polyhedron,
-)
-    return SetProg.integrate_decompositions(SetProg.decompose.(monos), polytope)
-end
-function SetProg.integrate(p::MP.AbstractPolynomial, polytope::Polyhedron)
-    # The integrals are computed for each monomial
-    q = MB.convert_basis(MB.FullBasis{MB.Monomial}(MP.variables(p)), p)
-    return MP.coefficients(q)'SetProg.integrate_monomials(MP.monomials(q), polytope)
-end
-SetProg.decompose(mono::MP.AbstractMonomial) = SetProg.decompose(MP.exponents(mono))
+const _Polynomial = Union{MP.AbstractPolynomialLike,SA.AlgebraElement}
 
-function SetProg.all_exponents(set::Union{Sets.PolySet,Sets.ConvexPolySet})
-    # Nonhomogeneous Gram bases introduce coefficient expressions of lower
-    # degree, even when constraints require those expressions to vanish.
-    selected = set.degree isa Int ? [set.degree] : set.degree
-    p = MP.polynomial(set.p)
-    p = MB.convert_basis(MB.FullBasis{MB.Monomial}(MP.variables(p)), p)
-    degrees = sort!(union(selected, MP.degree.(MP.monomials(p))))
-    return MP.exponents.(MP.monomials(Sets.space_variables(set), degrees))
+SetProg.integration_degree(p::_Polynomial) = MP.maxdegree(p)
+function SetProg.integration_degree(p::SumOfSquares.GramMatrix)
+    return 2 * MP.maxdegree(p.basis)
 end
-function SetProg.evaluate_monomials(
-    monomial_value::Function,
-    set::Union{Sets.PolySet{T},Sets.ConvexPolySet{T}},
+function SetProg.integration_degree(set::Union{Sets.PolySet,Sets.ConvexPolySet})
+    return SetProg.integration_degree(set.p)
+end
+
+function _evaluate(p::_Polynomial, ξ)
+    vars = MP.variables(p)
+    if iszero(MP.maxdegree(p))
+        # The variables of a constant polynomial such as `1.0 + 0x` may not
+        # match the dimension of `ξ`
+        return p(vars => zeros(length(vars)))
+    end
+    return p(vars => ξ)
+end
+function SetProg.integrate(p::_Polynomial, quad::SetProg.Quadrature)
+    return sum(w * _evaluate(p, ξ) for (ξ, w) in zip(quad.nodes, quad.weights))
+end
+function SetProg.integrate(
+    p::SumOfSquares.GramMatrix{T},
+    quad::SetProg.Quadrature,
 ) where {T}
+    # `M` is `∑ w_k b(ξ_k) b(ξ_k)'` where `b` is the vector of basis elements
+    polys = MP.polynomial.(p.basis)
+    vars = MP.variables(p)
+    M = zeros(length(p.basis), length(p.basis))
+    for (ξ, w) in zip(quad.nodes, quad.weights)
+        LinearAlgebra.BLAS.syr!('U', w, [q(vars => ξ) for q in polys], M)
+    end
     U = MA.promote_operation(*, Float64, T)
     total = zero(MA.promote_operation(+, U, U))
-    # `monomial_value` gives the value for each monomial
-    p = MP.polynomial(set.p)
-    p = MB.convert_basis(MB.FullBasis{MB.Monomial}(MP.variables(p)), p)
-    for t in MP.terms(p)
-        total = MA.add_mul!!(
-            total,
-            monomial_value(MP.exponents(MP.monomial(t))),
-            MP.coefficient(t),
-        )
+    for j in eachindex(p.basis)
+        for i in eachindex(p.basis)
+            total = MA.add_mul!!(total, M[min(i, j), max(i, j)], p.Q[i, j])
+        end
     end
     return total
+end
+function SetProg.integrate(
+    set::Union{Sets.PolySet,Sets.ConvexPolySet},
+    quad::SetProg.Quadrature,
+)
+    return SetProg.integrate(set.p, quad)
 end
 function SetProg.l1_integral(set::Sets.HouseDualOf{<:Sets.ConvexPolynomialSet}, vertex)
     q = MP.subs(set.set.set.q, set.set.set.z => 0)
