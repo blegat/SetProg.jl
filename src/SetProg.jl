@@ -53,10 +53,8 @@ function _moment_matrix end
 function apply_matrix end
 function apply_transformation end
 function constrain_convex end
-function integrate_monomials end
 function perspective_dual_polyset end
 function poly_eval end
-function rectangle_integrate end
 function s_procedure end
 function transformation end
 
