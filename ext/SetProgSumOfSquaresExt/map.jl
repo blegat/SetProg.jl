@@ -7,7 +7,7 @@ The set ``(AS)^\\circ``, the polar of the set ``AS``, is ``A^{-\\top}S^\\circ``
 and given ..., we have
 ...
 """
-function apply_map(
+function SetProg.apply_map(
     li::Sets.LinearImage{<:Sets.PerspectiveDualOf{<:Sets.Householder{T}}},
     new_vars,
 ) where {T}
@@ -23,6 +23,6 @@ function apply_map(
     return Sets.perspective_dual(dual)
 end
 
-function apply_matrix(p::MP.AbstractPolynomial, A::AbstractMatrix, new_vars, degree)
+function SetProg.apply_matrix(p::MP.AbstractPolynomial, A::AbstractMatrix, new_vars, degree)
     return p(MP.variables(p) => A * new_vars)
 end

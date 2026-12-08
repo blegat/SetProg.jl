@@ -63,7 +63,7 @@ function _polynomial_separation(
 end
 function JuMP.add_constraint(
     model::JuMP.Model,
-    c::InclusionConstraint{<:_SignedSet,<:_SignedSet},
+    c::SetProg.InclusionConstraint{<:_SignedSet,<:_SignedSet},
     name::String = "",
 )
     return _polynomial_separation(model, c.subset, c.supset, false; c.kws...)
@@ -85,6 +85,6 @@ function polynomial_certificate_matrix(cref)
 end
 
 SetProg.set_space(
-    space::Space,
-    ::InclusionConstraint{<:Sets.PolySet,<:SetProg.SetVariableRef},
-) = SetProg.set_space(space, PrimalSpace)
+    space::SetProg.Space,
+    ::SetProg.InclusionConstraint{<:Sets.PolySet,<:SetProg.SetVariableRef},
+) = SetProg.set_space(space, SetProg.PrimalSpace)

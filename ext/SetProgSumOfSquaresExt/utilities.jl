@@ -1,6 +1,6 @@
 # Efficient implementation a' * Q * b that avoid unnecessary type promotion as
 # well as unnecessary allocation
-function quad_form(
+function SetProg.quad_form(
     a::AbstractVector{<:Real},
     Q::SymMatrix{<:Real},
     b::AbstractVector{<:Real},
@@ -26,20 +26,20 @@ end
 
 # We have x' Q x and we want y' Q y where y is obtained by substituting
 # vars for A * new_vars in x. We want to compute the matrix M such that
-# y = M z where z is the vector of monomials of degree d of new_vars
+# y = M z where z is the vector of elements of `basis` in new_vars
 # Then we will have y' Q y = z' M' Q M z
-struct GramTransformation{T,MT<:MP.AbstractMonomial,MVT<:AbstractVector{MT}}
+struct GramTransformation{T,B}
     M::Matrix{T}
-    monos::MVT
+    basis::B
 end
 
-function apply_transformation(p::SumOfSquares.GramMatrix, t::GramTransformation)
-    new_n = length(t.monos)
-    new_Q = [quad_form(t.M[:, i], p.Q, t.M[:, j]) for j = 1:new_n for i = 1:j]
-    return GramMatrix(SymMatrix(new_Q, new_n), t.monos)
+function SetProg.apply_transformation(p::SumOfSquares.GramMatrix, t::GramTransformation)
+    new_n = length(t.basis)
+    new_Q = [SetProg.quad_form(t.M[:, i], p.Q, t.M[:, j]) for j = 1:new_n for i = 1:j]
+    return GramMatrix(SymMatrix(new_Q, new_n), t.basis)
 end
 
-function transformation(old_monos, A::AbstractMatrix, new_vars, d)
+function SetProg.transformation(old_monos, A::AbstractMatrix, new_vars, d)
     new_monos = MP.monomials(new_vars, d)
     new_n = length(new_monos)
     M = zeros(eltype(A), length(old_monos), new_n)
@@ -86,11 +86,11 @@ function transformation(old_monos, A::AbstractMatrix, new_vars, d)
             M[i, j] = MP.coefficient(term)
         end
     end
-    return GramTransformation(M, new_monos)
+    return GramTransformation(M, MB.SubBasis{MB.Monomial}(new_monos))
 end
 
 # computes p ∘ A or more precisely p(variables(p) => A * new_vars)
-function apply_matrix(
+function SetProg.apply_matrix(
     p::SumOfSquares.GramMatrix{T,<:MultivariateBases.SubBasis{MultivariateBases.Monomial}},
     A::AbstractMatrix,
     new_vars,
@@ -98,20 +98,27 @@ function apply_matrix(
 ) where {T}
     monos = MultivariateBases.keys_as_monomials(p.basis)
     degrees = minimum(MP.degree, monos):d
-    return apply_transformation(p, transformation(monos, A, new_vars, degrees))
+    t = SetProg.transformation(monos, A, new_vars, degrees)
+    return SetProg.apply_transformation(p, t)
 end
 
 # General polynomial bases need their actual basis polynomials substituted,
 # rather than treating their indexing monomials as the basis elements.
-function apply_matrix(p::SumOfSquares.GramMatrix, A::AbstractMatrix, new_vars, d)
+# The result is expressed in the same family of basis.
+function SetProg.apply_matrix(
+    p::SumOfSquares.GramMatrix{T,<:MB.SubBasis{B}},
+    A::AbstractMatrix,
+    new_vars,
+    d,
+) where {T,B}
     mapped_vars = A * new_vars
     variables = MP.variables(p)
-    polynomials = [
-        _monomial_polynomial(MP.polynomial(b)(variables => mapped_vars)) for b in p.basis
-    ]
-    monos = MP.monomials(new_vars, 0:d)
-    matrix = [MP.coefficient(poly, mono) for poly in polynomials, mono in monos]
-    return apply_transformation(p, GramTransformation(matrix, monos))
+    basis = MB.SubBasis{B}(MP.monomials(new_vars, 0:d))
+    M = zeros(float(eltype(A)), length(p.basis), length(basis))
+    for (i, b) in enumerate(p.basis)
+        M[i, :] = SA.coeffs(MP.polynomial(b)(variables => mapped_vars), basis)
+    end
+    return SetProg.apply_transformation(p, GramTransformation(M, basis))
 end
 
 # computes A # μ or more precisely p(variables(p) => A * new_vars)

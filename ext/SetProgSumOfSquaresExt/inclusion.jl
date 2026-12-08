@@ -3,7 +3,7 @@
 function JuMP.build_constraint(
     _error::Function,
     subset::Union{Sets.PolySet,Sets.ConvexPolySet},
-    sup_powerset::PowerSet{<:Union{Sets.PolySet,Sets.ConvexPolySet}};
+    sup_powerset::SetProg.PowerSet{<:Union{Sets.PolySet,Sets.ConvexPolySet}};
     S_procedure_scaling = nothing,
     margin = 0,
 )
@@ -13,23 +13,22 @@ function JuMP.build_constraint(
        (
            !(subset.degree isa Int) ||
            !(supset.degree isa Int) ||
-           MP.mindegree(_monomial_polynomial(subset.p)) != subset.degree ||
-           MP.mindegree(_monomial_polynomial(supset.p)) != supset.degree
+           MP.mindegree(MP.polynomial(subset.p)) != subset.degree ||
+           MP.mindegree(MP.polynomial(supset.p)) != supset.degree
        )
-        return InclusionConstraint(subset, supset, (; S_procedure_scaling, margin))
+        return SetProg.InclusionConstraint(subset, supset, (; S_procedure_scaling, margin))
     end
     @assert iszero(margin)
     @assert S_procedure_scaling === nothing || isone(S_procedure_scaling)
-    # The Gram bases of `subset` and `supset` may be from different families
-    q = _monomial_polynomial(subset.p)
-    p = _monomial_polynomial(supset.p)
+    q = subset.p
+    p = sup_powerset.set.p
     JuMP.build_constraint(_error, q - p, SOSCone())
 end
 
 # S-procedure: Q ⊆ P <=> q - p is SOS
-function s_procedure(model, subset, supset; S_procedure_scaling = nothing)
-    q = _monomial_polynomial(subset.p)
-    p = _monomial_polynomial(supset.p)
+function SetProg.s_procedure(model, subset, supset; S_procedure_scaling = nothing)
+    q = subset.p
+    p = supset.p
     if S_procedure_scaling === nothing
         S_procedure_scaling = @variable(model)
         # We want to avoid creating a non-convex problem. If one of `p` and `q`
@@ -56,7 +55,7 @@ end
 # Use build_constraint when SumOfSquares#66 if λ = β (e.g. homogeneous)
 function JuMP.add_constraint(
     model::JuMP.Model,
-    constraint::InclusionConstraint{
+    constraint::SetProg.InclusionConstraint{
         <:Union{Sets.ConvexPolySet,Sets.ConvexPolynomialSet},
         <:HalfSpace,
     },
@@ -73,7 +72,7 @@ function JuMP.add_constraint(
         λ = @variable(model, lower_bound=0.0, base_name = "λ")
         cref = @constraint(model, (p - 1) - λ * hs in SOSCone())
     else
-        β = _unstable_constantify(h.β)
+        β = SetProg._unstable_constantify(h.β)
         if β isa Number
             # TODO what is a good value for β ???
             λ = β/2
@@ -91,7 +90,7 @@ const _PolynomialLpSource =
     Union{SetProg.SetVariableRef{<:Any,<:SetProg.PolySet},Sets.PolySet,Sets.ConvexPolySet}
 function SetProg.set_space(
     space::SetProg.Space,
-    ::InclusionConstraint{<:_PolynomialLpSource,<:Sets.PolarLpSum},
+    ::SetProg.InclusionConstraint{<:_PolynomialLpSource,<:Sets.PolarLpSum},
 )
     return SetProg.set_space(space, SetProg.PrimalSpace)
 end
@@ -104,7 +103,7 @@ function _homogeneous_polynomial_power(poly, degree::Int, p)
     return _integer_polynomial_power(poly, Val(isinteger(exponent)), exponent)
 end
 function _powered_gauge_polynomial(set::Union{Sets.PolySet,Sets.ConvexPolySet}, x, p)
-    poly = _monomial_polynomial(set.p)
+    poly = MP.polynomial(set.p)
     return _homogeneous_polynomial_power(poly(MP.variables(poly) => x), set.degree, p)
 end
 function _powered_gauge_polynomial(set::Sets.Ellipsoid, x, p)
@@ -126,12 +125,12 @@ end
 function JuMP.build_constraint(
     _error::Function,
     subset::Union{Sets.PolySet,Sets.ConvexPolySet},
-    superset::PowerSet{<:Sets.PolarLpSum};
+    superset::SetProg.PowerSet{<:Sets.PolarLpSum};
     margin::Real = 0,
 )
     margin >= 0 || throw(ArgumentError("margin must be nonnegative"))
     if SetProg.need_variablify(superset.set)
-        return InclusionConstraint(subset, superset.set, (; margin))
+        return SetProg.InclusionConstraint(subset, superset.set, (; margin))
     end
     x = Sets.space_variables(subset)
     p = superset.set.p
