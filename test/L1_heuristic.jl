@@ -56,6 +56,16 @@ using Polyhedra
     @test SetProg.l1_integral(ell, Δ) ≈ 1/96
 end
 
+@testset "Gauss-Jacobi rule" begin
+    for α in 0:3, n in 1:15
+        t, w = SetProg._gauss_jacobi(n, α)
+        for k in 0:(2n-1)
+            exact = factorial(big(k)) * factorial(big(α)) / factorial(big(k + α + 1))
+            @test sum(w .* t .^ k) ≈ exact rtol = 1e-10
+        end
+    end
+end
+
 @testset "Perspective-dual ellipsoid rectangle integral" begin
     @polyvar z x[1:2]
     ell = SetProg.Sets.Ellipsoid(Symmetric([2.0 0.0; 0.0 3.0]))

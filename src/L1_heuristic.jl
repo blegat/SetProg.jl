@@ -38,7 +38,7 @@ Quadrature() = Quadrature(Vector{Float64}[], Float64[])
 # exact if `f` is a polynomial of degree at most `2n - 1`. They are obtained by
 # mapping `x ∈ [-1, 1]` to `t = (1 + x) / 2 ∈ [0, 1]`.
 function _gauss_jacobi(n::Integer, α::Integer)
-    x, w = FastGaussQuadrature.gaussjacobi(n, α, 0)
+    x, w = FastGaussQuadrature.gaussjacobi(n, float(α), 0.0)
     return (1 .+ x) ./ 2, w ./ 2^(α + 1)
 end
 
