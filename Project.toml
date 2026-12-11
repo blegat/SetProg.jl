@@ -5,6 +5,7 @@ version = "0.4.8"
 
 [deps]
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
+FastGaussQuadrature = "442a2c76-b920-505d-bb47-c5924d526838"
 JuMP = "4076af6c-e467-56ae-b986-b466b2749572"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 MathOptInterface = "b8f27783-ece8-5eb3-8dc8-9495eed66fee"
@@ -16,6 +17,7 @@ SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 [compat]
 DataStructures = "0.19"
 DynamicPolynomials = "0.7"
+FastGaussQuadrature = "1.3"
 JuMP = "1"
 LinearAlgebra = "1.10"
 MathOptInterface = "1"

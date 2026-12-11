@@ -25,6 +25,7 @@ set_space(space::Space, ::L1Heuristic, ::JuMP.Model) = space
 
 using Polyhedra
 using LinearAlgebra
+import FastGaussQuadrature
 
 struct Quadrature
     nodes::Vector{Vector{Float64}}
@@ -33,29 +34,12 @@ end
 
 Quadrature() = Quadrature(Vector{Float64}[], Float64[])
 
-"""
-    gauss_jacobi(n::Integer, α::Integer)
-
-Return the nodes and weights of the `n`-point Gauss rule for
-`∫_0^1 f(t) (1 - t)^α dt`, exact if `f` is a polynomial of degree at most
-`2n - 1`. They are computed with the Golub-Welsch algorithm from the recurrence
-of the Jacobi polynomials for the weight `(1 - x)^α` on `[-1, 1]`.
-"""
-function gauss_jacobi(n::Integer, α::Integer)
-    a = map(0:(n-1)) do k
-        if iszero(k)
-            return -α / (α + 2)
-        end
-        s = 2k + α
-        return -α^2 / (s * (s + 2))
-    end
-    b = map(1:(n-1)) do k
-        s = 2k + α
-        return 2k * (k + α) / (s * sqrt(s^2 - 1))
-    end
-    eig = LinearAlgebra.eigen(LinearAlgebra.SymTridiagonal(a, b))
-    # Map `x ∈ [-1, 1]` to `t = (1 + x) / 2 ∈ [0, 1]`
-    return (1 .+ eig.values) ./ 2, eig.vectors[1, :] .^ 2 ./ (α + 1)
+# Nodes and weights of the `n`-point Gauss rule for `∫_0^1 f(t) (1 - t)^α dt`,
+# exact if `f` is a polynomial of degree at most `2n - 1`. They are obtained by
+# mapping `x ∈ [-1, 1]` to `t = (1 + x) / 2 ∈ [0, 1]`.
+function _gauss_jacobi(n::Integer, α::Integer)
+    x, w = FastGaussQuadrature.gaussjacobi(n, float(α), 0.0)
+    return (1 .+ x) ./ 2, w ./ 2^(α + 1)
 end
 
 _num_nodes(degree) = div(degree, 2) + 1
@@ -75,7 +59,7 @@ function simplex_quadrature!(quad::Quadrature, simplex, degree)
     edges = reduce(hcat, [v - origin for v in vertices[2:end]])
     n = length(origin)
     m = _num_nodes(degree)
-    rules = [gauss_jacobi(m, n - i) for i in 1:n]
+    rules = [_gauss_jacobi(m, n - i) for i in 1:n]
     volume = abs(LinearAlgebra.det(edges))
     for I in CartesianIndices(ntuple(_ -> m, n))
         λ = zeros(n)
@@ -114,11 +98,11 @@ Return the tensor product Gauss-Legendre rule over the rectangle with vertices
 `-vertex` and `vertex`, exact for polynomials of degree at most `degree`.
 """
 function rectangle_quadrature(vertex::AbstractVector, degree)
-    t, w = gauss_jacobi(_num_nodes(degree), 0)
+    x, w = FastGaussQuadrature.gausslegendre(_num_nodes(degree))
     quad = Quadrature()
-    for I in CartesianIndices(ntuple(_ -> length(t), length(vertex)))
-        push!(quad.nodes, [v * (2t[I[i]] - 1) for (i, v) in enumerate(vertex)])
-        push!(quad.weights, prod(2v * w[I[i]] for (i, v) in enumerate(vertex)))
+    for I in CartesianIndices(ntuple(_ -> length(x), length(vertex)))
+        push!(quad.nodes, [v * x[I[i]] for (i, v) in enumerate(vertex)])
+        push!(quad.weights, prod(v * w[I[i]] for (i, v) in enumerate(vertex)))
     end
     return quad
 end
